@@ -32,10 +32,11 @@ function MenuIcon({ name, className = "size-5" }: { name: NavigationIconName; cl
   return <svg className={className} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">{iconPaths[name]}</svg>;
 }
 
-function SidebarToggleIcon() {
+function SidebarToggleIcon({ collapsed }: { collapsed: boolean }) {
   return <svg className="size-3.5" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="3.5" y="4" width="17" height="16" rx="2.5" />
-    <path d="M9.5 4v16M6.5 8v8" />
+    <rect x="3.5" y="4" width="17" height="16" rx="3" />
+    <path d="M9 4v16" />
+    <path d={collapsed ? "m14 9 3 3-3 3" : "m16 9-3 3 3 3"} />
   </svg>;
 }
 
@@ -91,7 +92,7 @@ export default function Sidebar({ active, collapsed, onClose, onSelect, onToggle
         </div>
         <div className={`min-w-0 flex-1 ${collapsed ? "lg:hidden" : ""}`}><div className="font-display truncate text-sm font-extrabold tracking-tight">{schoolSettings?.schoolName || "School"}</div><div className="mt-0.5 text-[0.65rem] font-medium truncate text-emerald-100/70">School Management System</div></div>
         <button onClick={onClose} aria-label="Close navigation" className="grid size-9 place-items-center rounded-lg bg-white/10 text-white lg:hidden"><MenuIcon name="arrow" className="size-4 rotate-180" /></button>
-        <button onClick={() => { setTooltip(null); onToggleCollapse(); }} aria-label={collapsed ? "Expand navigation" : "Collapse navigation"} aria-expanded={!collapsed} className="sidebar-collapse-toggle absolute -right-3 top-24 z-20 hidden size-7 place-items-center rounded-lg border lg:grid"><SidebarToggleIcon /></button>
+        <button onClick={() => { setTooltip(null); onToggleCollapse(); }} aria-label={collapsed ? "Expand navigation" : "Collapse navigation"} aria-expanded={!collapsed} className="sidebar-collapse-toggle absolute -right-3 top-24 z-20 hidden size-7 place-items-center rounded-lg border lg:grid"><SidebarToggleIcon collapsed={collapsed} /></button>
       </div>
       <nav className="sidebar-nav nav-scroll mt-2 flex-1 overflow-y-auto pb-2">
         {navigation.map((section) => <section key={section.title}>
