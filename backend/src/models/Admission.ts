@@ -106,6 +106,7 @@ export interface AdmissionQuery {
   section?: string;
   status?: string;
   category?: string;
+  academicYear?: string;
 }
 
 type AdmissionRow = Omit<Admission, 'dateOfBirth' | 'admissionDate' | 'createdAt' | 'updatedAt'> & {
@@ -133,6 +134,24 @@ const selectAdmissionColumns = sql`
 `;
 
 export const admissionRepository = {
+  async generateAdmissionNo(academicYear: string): Promise<string> {
+    const yearMatch = academicYear.match(/\d{4}/);
+    const yearCode = yearMatch ? yearMatch[0].slice(-2) : String(new Date().getFullYear()).slice(-2);
+    const prefix = `ADM-${yearCode}-`;
+    const rows = await sql<{ admissionNo: string }[]>`
+      SELECT "admissionNo"
+      FROM admissions
+      WHERE "admissionNo" LIKE ${`${prefix}%`}
+    `;
+    const nextNumber = rows.reduce((maximum, row) => {
+      // Only four-digit sequential IDs participate in the counter. Older
+      // timestamp-style IDs such as ADM-26-729105 must not affect numbering.
+      const match = row.admissionNo.match(new RegExp(`^ADM-${yearCode}-(\\d{4})$`));
+      return Math.max(maximum, match ? Number(match[1]) : 0);
+    }, 0) + 1;
+    return `${prefix}${String(nextNumber).padStart(4, '0')}`;
+  },
+
   async initializeTable(): Promise<void> {
     await sql`
       CREATE TABLE IF NOT EXISTS admissions (
@@ -214,6 +233,7 @@ export const admissionRepository = {
     const section = params.section || null;
     const status = params.status || null;
     const category = params.category || null;
+    const academicYear = params.academicYear || null;
 
     const admissions = await sql<AdmissionRow[]>`
       SELECT ${selectAdmissionColumns}
@@ -223,6 +243,7 @@ export const admissionRepository = {
         AND (${section}::text IS NULL OR section = ${section})
         AND (${status}::text IS NULL OR status = ${status})
         AND (${category}::text IS NULL OR category = ${category})
+        AND (${academicYear}::text IS NULL OR "academicYear" = ${academicYear})
       ORDER BY "createdAt" DESC
       LIMIT ${limit} OFFSET ${offset}
     `;
@@ -235,6 +256,7 @@ export const admissionRepository = {
         AND (${section}::text IS NULL OR section = ${section})
         AND (${status}::text IS NULL OR status = ${status})
         AND (${category}::text IS NULL OR category = ${category})
+        AND (${academicYear}::text IS NULL OR "academicYear" = ${academicYear})
     `;
 
     return { data: admissions.map(toAdmissionResponse), total: Number(total?.count || 0) };
@@ -254,23 +276,25 @@ export const admissionRepository = {
     return admission ? toAdmissionResponse(admission) : null;
   },
 
-  async findByMobile(mobile: string, excludeId?: number): Promise<Admission | null> {
+  async findByMobile(mobile: string, excludeId?: number, academicYear?: string | null): Promise<Admission | null> {
     const [admission] = await sql<AdmissionRow[]>`
       SELECT ${selectAdmissionColumns}
       FROM admissions
       WHERE mobile = ${mobile}
         AND (${excludeId || null}::integer IS NULL OR id <> ${excludeId || null})
+        AND (${academicYear || null}::text IS NULL OR "academicYear" = ${academicYear || null})
     `;
     return admission ? toAdmissionResponse(admission) : null;
   },
 
-  async findByStudentAndFather(fullName: string, fatherName: string, excludeId?: number): Promise<Admission | null> {
+  async findByStudentAndFather(fullName: string, fatherName: string, excludeId?: number, academicYear?: string | null): Promise<Admission | null> {
     const [admission] = await sql<AdmissionRow[]>`
       SELECT ${selectAdmissionColumns}
       FROM admissions
       WHERE LOWER(BTRIM("fullName")) = LOWER(BTRIM(${fullName}))
         AND LOWER(BTRIM(COALESCE("fatherName", ''))) = LOWER(BTRIM(${fatherName}))
         AND (${excludeId || null}::integer IS NULL OR id <> ${excludeId || null})
+        AND (${academicYear || null}::text IS NULL OR "academicYear" = ${academicYear || null})
     `;
     return admission ? toAdmissionResponse(admission) : null;
   },

@@ -14,7 +14,7 @@ import Popup from "../../ui/popup"
 import { API_BASE, API_ENDPOINTS } from "../../api/endpoints"
 import { get, post } from "../../api/methods"
 import { getAuthUser } from "../../auth/session"
-import { onAdmissionsChanged, onFeeCollectionChanged, onFeeStructureChanged } from "../../api/socket"
+import { onAcademicSessionChanged, onAdmissionsChanged, onFeeCollectionChanged, onFeeStructureChanged } from "../../api/socket"
 import { formatConfiguredDate } from "../../utils/date-format"
 
 type AdmissionRecord = {
@@ -378,7 +378,7 @@ function StudentIdCard({
                 Session
               </div>
               <div className="font-display text-sm font-extrabold text-(--app-accent-dark)">
-                2027–28
+                {student[10] || "—"}
               </div>
             </div>
             <div className="w-28 border-t border-slate-500 pt-1 text-center text-[0.65rem] font-semibold text-slate-700">
@@ -439,7 +439,7 @@ function StudentIdCard({
                 {cardNumber}
               </div>
               <div className="mt-2">Valid for session</div>
-              <div className="font-bold text-slate-900">2027–28</div>
+              <div className="font-bold text-slate-900">{student[10] || "—"}</div>
             </div>
           </div>
 
@@ -750,7 +750,7 @@ function StudentProfileView({
                   [student[3], "Class"],
                   ["92.3%", "Attendance"],
                   [`₹${totalPending.toLocaleString("en-IN")}`, "Fees Due"],
-                  ["2027–28", "Session"],
+                  [student[10] || "—", "Session"],
                 ].map(([value, label]) => (
                   <div
                     key={label}
@@ -854,7 +854,7 @@ function StudentProfileView({
                   ["Phone", student[4]],
                   ["Email", "Not provided"],
                   ["Medium", "English"],
-                  ["Session", "2027–28"],
+                  ["Session", student[10] || "—"],
                 ].map(([label, value]) => (
                   <div
                     key={label}
@@ -924,7 +924,7 @@ function StudentProfileView({
                     Fee Summary
                   </div>
                   <p className="mt-0.5 text-[0.65rem] text-slate-400">
-                    Session 2027–28
+                    Session {student[10] || "—"}
                   </p>
                 </div>
               </div>
@@ -991,7 +991,7 @@ function StudentProfileView({
                                 {fee.name}
                               </div>
                               <div className="mt-0.5 text-[0.55rem] font-semibold text-slate-400">
-                                Session 2027–28
+                                Session {student[10] || "—"}
                               </div>
                             </div>
                           </div>
@@ -1373,7 +1373,7 @@ function StudentProfileView({
             ? "ID Card · Front + Back"
             : (activeDocument ?? "Student Document")
         }
-        description={`${student[1]} · ${student[0]} · Session 2027–28`}
+        description={`${student[1]} · ${student[0]} · Session ${student[10] || "—"}`}
         icon={
           <ProfileIcon
             name={
@@ -1558,7 +1558,7 @@ function StudentProfileView({
                   admission number{" "}
                   <strong className="text-slate-900">{student[0]}</strong>, is a
                   duly enrolled student of {student[3]} during the academic
-                  session 2027–28. The student&apos;s conduct and academic
+                    session {student[10] || "—"}. The student&apos;s conduct and academic
                   participation have been satisfactory.
                 </p>
                 <div className="mt-16 grid grid-cols-2 gap-16 text-xs font-semibold text-slate-700">
@@ -1741,15 +1741,27 @@ export default function AllStudents() {
   const [pageSize, setPageSize] = useState(5)
   const [loading, setLoading] = useState(true)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [academicYear, setAcademicYear] = useState("")
   const { showToast } = useToast()
 
   useEffect(() => onAdmissionsChanged(() => setRefreshKey((value) => value + 1)), [])
+  useEffect(() => onAcademicSessionChanged((session) => {
+    if (!session.current) return
+    setAcademicYear(session.name)
+    setCurrentPage(1)
+    setRefreshKey((value) => value + 1)
+  }), [])
 
   useEffect(() => {
     let active = true
-    void get<{ data: AdmissionRecord[] }>(`${API_BASE}${API_ENDPOINTS.ADMISSIONS}?page=1&limit=100`, { cache: "no-store" })
+    void get<{ name: string }>(`${API_BASE}${API_ENDPOINTS.SESSIONS}/current`, { cache: "no-store" })
+      .then((session) => {
+        if (!active) return
+        setAcademicYear(session.name)
+        return get<{ data: AdmissionRecord[] }>(`${API_BASE}${API_ENDPOINTS.ADMISSIONS}?page=1&limit=100&academicYear=${encodeURIComponent(session.name)}`, { cache: "no-store" })
+      })
       .then((response) => {
-        if (active) setRows(response.data.map(admissionToRow))
+        if (active && response) setRows(response.data.map(admissionToRow))
       })
       .catch((error) => {
         if (active) showToast(error instanceof Error ? error.message : "Unable to load students.", { title: "Students unavailable", tone: "error" })
@@ -1888,7 +1900,7 @@ export default function AllStudents() {
     <div className="all-students-screen min-h-screen dashboard-bg pb-16">
       <Header
         title="All Students"
-        subtitle="Search, manage, and review every enrolled student"
+        subtitle={`Search, manage, and review students · Academic session ${academicYear || "loading"}`}
       />
       <main className="mx-auto w-full min-w-0 max-w-none space-y-5 p-4 sm:p-6 xl:p-8">
         <section className="all-students-hero relative overflow-hidden rounded-3xl bg-[linear-gradient(135deg,var(--app-sidebar-start),var(--app-accent-dark)_58%,var(--app-accent))] p-5 text-white shadow-xl shadow-slate-900/10 sm:p-7">
@@ -1904,7 +1916,7 @@ export default function AllStudents() {
             <div className="min-w-0">
               <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white/80 backdrop-blur-sm">
                 <ProfileIcon name="user" />
-                Enrollment directory · 2027–28
+                Enrollment directory · {academicYear || "loading"}
               </div>
               <h2 className="mt-3 font-display text-2xl font-bold sm:text-3xl">
                 Every student record, one trusted workspace

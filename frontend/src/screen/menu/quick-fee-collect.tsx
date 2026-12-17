@@ -9,6 +9,14 @@ import {
 } from "../../components"
 import Header from "../../ui/header"
 import Popup from "../../ui/popup"
+import { API_BASE, API_ENDPOINTS } from "../../api/endpoints"
+import { get } from "../../api/methods"
+import {
+  onAcademicSessionChanged,
+  onAdmissionsChanged,
+  onFeeCollectionChanged,
+  onFeeStructureChanged,
+} from "../../api/socket"
 import {
   classBase,
   feeBalance,
@@ -41,7 +49,8 @@ const initials = (name: string) =>
     .toUpperCase()
 const csvCell = (value: string | number) =>
   `"${String(value).replace(/"/g, '""')}"`
-const structureYear = "2027–28"
+const normalizeAcademicYear = (value: string | null | undefined) =>
+  (value ?? "").trim().replace(/[–—−]/g, "-").replace(/\s+/g, "")
 
 type IconType = "search" | "flash" | "receipt" | "table" | "download" | "reset" | "layers"
 
@@ -129,7 +138,7 @@ function PanelHead({
 export default function QuickFeeCollect() {
   const [students, setStudents] = useStudents()
   const [transactions, setTransactions] = useTransactions()
-  const [structure] = useStructure()
+  const [structure, setStructure] = useStructure()
   const [search, setSearch] = useState("")
   const [classFilter, setClassFilter] = useState("")
   const [statusFilter, setStatusFilter] = useState("")
@@ -142,12 +151,179 @@ export default function QuickFeeCollect() {
   const [collecting, setCollecting] = useState(false)
   const [receipt, setReceipt] = useState<Transaction | null>(null)
   const [loading, setLoading] = useState(true)
+  const [academicYear, setAcademicYear] = useState("")
+  const [refreshKey, setRefreshKey] = useState(0)
   const { showToast } = useToast()
 
   useEffect(() => {
-    const hydrateFeeAccounts = window.setTimeout(() => setLoading(false), 750)
-    return () => window.clearTimeout(hydrateFeeAccounts)
-  }, [])
+    let active = true
+
+    type Admission = {
+      id: number
+      admissionNo: string
+      fullName: string
+      fatherName: string | null
+      className: string | null
+      section: string | null
+      mobile: string | null
+      academicYear: string | null
+      status: string | null
+    }
+    type Fee = {
+      id: number
+      className: string
+      name: string
+      amount: number | string
+      year: string
+      frequency?: string
+    }
+    type Assignment = { className: string; year: string }
+    type Payment = {
+      studentId: string
+      feeHeadId: number
+      feeHeadName: string
+      paidAmount: number | string
+      paymentMode: string
+      transactionId: string | null
+      receiptNumber: string
+      paymentDate: string
+      academicYear: string
+      notes: string | null
+    }
+
+    void Promise.all([
+      get<{ name: string }>(`${API_BASE}${API_ENDPOINTS.SESSIONS}/current`, {
+        cache: "no-store",
+      }),
+      get<{ data: Admission[] }>(
+        `${API_BASE}${API_ENDPOINTS.ADMISSIONS}?page=1&limit=100`,
+        { cache: "no-store" },
+      ),
+      get<{ data: Fee[] }>(`${API_BASE}${API_ENDPOINTS.FEES}?page=1&limit=100`, {
+        cache: "no-store",
+      }),
+      get<{ data: Assignment[] }>(
+        `${API_BASE}${API_ENDPOINTS.FEES}/assignments?page=1&limit=100`,
+        { cache: "no-store" },
+      ),
+      get<{ data: Payment[] }>(
+        `${API_BASE}${API_ENDPOINTS.FEE_COLLECTIONS}?page=1&limit=100`,
+        { cache: "no-store" },
+      ),
+    ])
+      .then(([session, admissionResponse, feeResponse, assignmentResponse, paymentResponse]) => {
+        if (!active) return
+        const selectedYear = session.name
+        const normalizedYear = normalizeAcademicYear(selectedYear)
+        const fees = feeResponse.data.filter(
+          (fee) => normalizeAcademicYear(fee.year) === normalizedYear,
+        )
+        const assignments = assignmentResponse.data.filter(
+          (assignment) => normalizeAcademicYear(assignment.year) === normalizedYear,
+        )
+        const payments = paymentResponse.data.filter(
+          (payment) => normalizeAcademicYear(payment.academicYear) === normalizedYear,
+        )
+        const realStudents = admissionResponse.data
+          .filter(
+            (admission) =>
+              admission.status !== "Inactive" &&
+              admission.className &&
+              normalizeAcademicYear(admission.academicYear) === normalizedYear &&
+              assignments.some((assignment) => assignment.className === admission.className),
+          )
+          .map((admission) => {
+            const studentFees = fees.filter(
+              (fee) => fee.className === admission.className,
+            )
+            return {
+              id: admission.id,
+              name: admission.fullName,
+              adm: admission.admissionNo,
+              className: `${admission.className}${admission.section ? `-${admission.section}` : ""}`,
+              father: admission.fatherName ?? "",
+              phone: admission.mobile ?? "",
+              fees: studentFees.map((fee) => ({
+                id: fee.id,
+                name: fee.name,
+                amount: Number(fee.amount),
+                paid: payments
+                  .filter(
+                    (payment) =>
+                      payment.studentId === String(admission.id) &&
+                      payment.feeHeadId === fee.id,
+                  )
+                  .reduce((sum, payment) => sum + Number(payment.paidAmount), 0),
+                selected: false,
+              })),
+            }
+          })
+          .filter((student) => student.fees.length > 0)
+
+        setAcademicYear(selectedYear)
+        setStructure(
+          fees.map((fee) => ({
+            id: fee.id,
+            className: fee.className,
+            name: fee.name,
+            amount: String(fee.amount),
+            year: fee.year,
+            frequency: fee.frequency ?? "",
+          })),
+        )
+        setStudents(realStudents)
+        setTransactions(
+          payments.map((payment) => ({
+            receipt: payment.receiptNumber,
+            studentId: Number(payment.studentId),
+            heads: payment.feeHeadName,
+            amount: Number(payment.paidAmount),
+            date: payment.paymentDate.slice(0, 10),
+            mode: payment.paymentMode,
+            reference: payment.transactionId ?? "",
+            remarks: payment.notes ?? "",
+          })),
+        )
+        setLoading(false)
+      })
+      .catch((error) => {
+        if (active) {
+          showToast(
+            error instanceof Error
+              ? error.message
+              : "Unable to load the current academic session.",
+            { title: "Session unavailable", tone: "error" },
+          )
+        }
+        setLoading(false)
+      })
+
+    const unsubscribe = onAcademicSessionChanged((session) => {
+      if (!session.current) return
+      setAcademicYear(session.name)
+      setTarget(null)
+      setCurrentPage(1)
+      setLoading(true)
+      setRefreshKey((value) => value + 1)
+    })
+    const unsubscribeAdmissions = onAdmissionsChanged(() => {
+      setRefreshKey((value) => value + 1)
+    })
+    const unsubscribeFees = onFeeStructureChanged(() => {
+      setRefreshKey((value) => value + 1)
+    })
+    const unsubscribePayments = onFeeCollectionChanged(() => {
+      setRefreshKey((value) => value + 1)
+    })
+
+    return () => {
+      active = false
+      unsubscribe()
+      unsubscribeAdmissions()
+      unsubscribeFees()
+      unsubscribePayments()
+    }
+  }, [refreshKey, setStructure, setStudents, setTransactions, showToast])
 
   const liveTarget = target
     ? (students.find((item) => item.id === target.id) ?? null)
@@ -246,7 +422,7 @@ export default function QuickFeeCollect() {
     ? structure.filter(
         (fee) =>
           fee.className === classBase(liveTarget.className) &&
-          fee.year === structureYear,
+          normalizeAcademicYear(fee.year) === normalizeAcademicYear(academicYear),
       )
     : []
   const structureTotal = classStructure.reduce(
@@ -367,7 +543,7 @@ export default function QuickFeeCollect() {
     <div className="quick-fee-collect-screen min-h-screen dashboard-bg pb-16">
       <Header
         title="Quick Fee Collect"
-        subtitle="Find a student and complete a payment in seconds"
+        subtitle={`Find a student and complete a payment in seconds · Academic session ${academicYear || "loading"}`}
       />
       <main className="mx-auto w-full min-w-0 max-w-none space-y-4 p-4 sm:space-y-5 sm:p-6 xl:p-8">
         <section className="quick-fee-collect-hero relative overflow-hidden rounded-3xl bg-[linear-gradient(135deg,var(--app-sidebar-start),var(--app-accent-dark)_58%,var(--app-accent))] p-5 text-white shadow-xl shadow-slate-900/10 sm:p-7">
@@ -754,7 +930,7 @@ export default function QuickFeeCollect() {
                   <span className="flex items-center gap-1.5">
                     <QuickIcon type="layers" className="size-3.5" />
                     {classBase(liveTarget.className)} fee structure ·{" "}
-                    {structureYear}
+                    {academicYear || "Current session"}
                   </span>
                   <span>{money(structureTotal)}</span>
                 </div>

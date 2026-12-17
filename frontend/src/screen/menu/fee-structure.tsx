@@ -11,7 +11,7 @@ import Header from "../../ui/header"
 import Popup from "../../ui/popup"
 import { API_BASE, API_ENDPOINTS } from "../../api/endpoints"
 import { del, get, post, put } from "../../api/methods"
-import { onFeeStructureChanged } from "../../api/socket"
+import { onAcademicSessionChanged, onFeeStructureChanged } from "../../api/socket"
 import { formatConfiguredDateTime } from "../../utils/date-format"
 import {
   useStructure,
@@ -172,25 +172,37 @@ export default function FeeStructure() {
   const [pageSize, setPageSize] = useState(5)
   const [loading, setLoading] = useState(true)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [academicYear, setAcademicYear] = useState("")
   const { showToast } = useToast()
 
   useEffect(() => onFeeStructureChanged(() => setRefreshKey((value) => value + 1)), [])
+  useEffect(() => onAcademicSessionChanged((session) => {
+    if (!session.current) return
+    setAcademicYear(session.name)
+    setYearFilter(session.name)
+    setCurrentPage(1)
+    setRefreshKey((value) => value + 1)
+  }), [])
 
   useEffect(() => {
     let active = true
     void Promise.all([
+      get<{ name: string }>(`${API_BASE}${API_ENDPOINTS.SESSIONS}/current`, { cache: "no-store" }),
       get<{ data: FeeItem[] }>(`${API_BASE}${API_ENDPOINTS.FEES}?page=1&limit=100`, { cache: "no-store" }),
       get<{ data: AssignmentLog[] }>(`${API_BASE}${API_ENDPOINTS.FEES}/assignments?limit=100`, { cache: "no-store" }),
       get<{ name: string }[]>(`${API_BASE}${API_ENDPOINTS.CLASSES}`, { cache: "no-store" }),
       get<string[]>(`${API_BASE}${API_ENDPOINTS.FEES}/years`, { cache: "no-store" }),
       get<string[]>(`${API_BASE}${API_ENDPOINTS.FEES}/frequencies`, { cache: "no-store" }),
-    ]).then(([feeResponse, assignmentResponse, classResponse, yearResponse, frequencyResponse]) => {
+    ]).then(([sessionResponse, feeResponse, assignmentResponse, classResponse, yearResponse, frequencyResponse]) => {
       if (!active) return
+      const currentAcademicYear = sessionResponse.name
+      setAcademicYear(currentAcademicYear)
       const loadedClasses = classResponse.map((item) => item.name)
       setClasses(loadedClasses)
-      setYears(yearResponse)
+      const loadedYears = [...new Set([currentAcademicYear, ...yearResponse].filter(Boolean))]
+      setYears(loadedYears)
       setFrequencies(frequencyResponse)
-      const defaultYear = yearResponse[0] ?? ""
+      const defaultYear = currentAcademicYear || loadedYears[0] || ""
       const defaultFrequency = frequencyResponse[0] ?? ""
       setAssignYear((current) => current || defaultYear)
       setFromYear((current) => current || defaultYear)
@@ -213,7 +225,7 @@ export default function FeeStructure() {
     }
     let active = true
     void get<{ total: number }>(
-      `${API_BASE}${API_ENDPOINTS.ADMISSIONS}?className=${encodeURIComponent(assignClass)}&status=Active&limit=1`,
+      `${API_BASE}${API_ENDPOINTS.ADMISSIONS}?className=${encodeURIComponent(assignClass)}&status=Active&academicYear=${encodeURIComponent(assignYear)}&limit=1`,
       { cache: "no-store" },
     ).then((response) => {
       if (active) setAssignStudentCount(response.total)
@@ -248,7 +260,7 @@ export default function FeeStructure() {
     safePage * pageSize,
   )
 
-  const sessionYear = yearFilter || years[0] || ""
+  const sessionYear = yearFilter || academicYear || years[0] || ""
   const sessionFees = fees.filter((fee) => fee.year === sessionYear)
   const assignedStudents = assignments
     .filter((entry) => entry.year === sessionYear)
@@ -484,7 +496,7 @@ export default function FeeStructure() {
     <div className="fee-structure-screen min-h-screen dashboard-bg pb-16">
       <Header
         title="Fee Structure"
-        subtitle="Create fee heads, assign classes, and manage academic-year pricing"
+        subtitle={`Create fee heads, assign classes, and manage academic-year pricing · Academic session ${academicYear || "loading"}`}
       />
       <main className="mx-auto w-full min-w-0 max-w-none space-y-4 p-3 sm:space-y-5 sm:p-6 xl:p-8">
         <section className="fee-structure-hero relative overflow-hidden rounded-3xl bg-[linear-gradient(135deg,var(--app-sidebar-start),var(--app-accent-dark)_58%,var(--app-accent))] p-5 text-white shadow-xl shadow-slate-900/10 sm:p-7">

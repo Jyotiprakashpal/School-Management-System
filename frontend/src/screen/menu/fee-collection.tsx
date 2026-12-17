@@ -13,7 +13,7 @@ import Popup from "../../ui/popup"
 import { API_BASE, API_ENDPOINTS } from "../../api/endpoints"
 import { get, post } from "../../api/methods"
 import { getAuthUser } from "../../auth/session"
-import { onFeeCollectionChanged, onFeeStructureChanged } from "../../api/socket"
+import { onAcademicSessionChanged, onFeeCollectionChanged, onFeeStructureChanged } from "../../api/socket"
 import { formatConfiguredDate } from "../../utils/date-format"
 import {
   feeBalance,
@@ -141,6 +141,8 @@ const initials = (name: string) =>
     .join("")
     .toUpperCase()
 const balanceOf = feeBalance
+const normalizeAcademicYear = (value: string | null | undefined) =>
+  (value ?? "").trim().replace(/[–—−]/g, "-").replace(/\s+/g, "")
 
 export default function FeeCollection() {
   const [students, setStudents] = useStudents()
@@ -174,29 +176,40 @@ export default function FeeCollection() {
     }
   }, [])
 
+  useEffect(() => onAcademicSessionChanged((session) => {
+    if (!session.current) return
+    setAcademicYear(session.name)
+    setActiveId(null)
+    setCurrentPage(1)
+    setRefreshKey((value) => value + 1)
+  }), [])
+
   useEffect(() => {
     let active = true
     type Admission = { id: number; admissionNo: string; fullName: string; fatherName: string | null; className: string | null; section: string | null; mobile: string | null; academicYear: string | null; status: string | null }
     type Fee = { id: number; className: string; name: string; amount: number | string; year: string }
     type Assignment = { className: string; year: string }
-    type Payment = { id: number; studentId: string; admissionNo: string; studentName: string; feeHeadId: number; feeHeadName: string; amount: number | string; paidAmount: number | string; paymentMode: string; transactionId: string | null; receiptNumber: string; paymentDate: string; notes: string | null }
+    type Payment = { id: number; studentId: string; admissionNo: string; studentName: string; feeHeadId: number; feeHeadName: string; amount: number | string; paidAmount: number | string; paymentMode: string; transactionId: string | null; receiptNumber: string; paymentDate: string; academicYear: string; notes: string | null }
     void Promise.all([
+      get<{ name: string }>(`${API_BASE}${API_ENDPOINTS.SESSIONS}/current`, { cache: "no-store" }),
       get<{ data: Admission[] }>(`${API_BASE}${API_ENDPOINTS.ADMISSIONS}?page=1&limit=100`, { cache: "no-store" }),
       get<{ data: Fee[] }>(`${API_BASE}${API_ENDPOINTS.FEES}?page=1&limit=100`, { cache: "no-store" }),
       get<{ data: Assignment[] }>(`${API_BASE}${API_ENDPOINTS.FEES}/assignments?page=1&limit=100`, { cache: "no-store" }),
       get<{ data: Payment[] }>(`${API_BASE}${API_ENDPOINTS.FEE_COLLECTIONS}?page=1&limit=100`, { cache: "no-store" }),
-    ]).then(([admissionResponse, feeResponse, assignmentResponse, paymentResponse]) => {
+    ]).then(([sessionResponse, admissionResponse, feeResponse, assignmentResponse, paymentResponse]) => {
       if (!active) return
-      const assignments = assignmentResponse.data
-      const years = [...new Set(assignments.map((entry) => entry.year))]
-      const selectedYear = years[0] ?? feeResponse.data[0]?.year ?? ""
-      const payments = paymentResponse.data
+      const selectedYear = sessionResponse.name
+      const normalizedYear = normalizeAcademicYear(selectedYear)
+      const assignments = assignmentResponse.data.filter((entry) => normalizeAcademicYear(entry.year) === normalizedYear)
+      const sessionFees = feeResponse.data.filter((fee) => normalizeAcademicYear(fee.year) === normalizedYear)
+      const payments = paymentResponse.data.filter((payment) => normalizeAcademicYear(payment.academicYear) === normalizedYear)
+      setAcademicYear(selectedYear)
       const realStudents = admissionResponse.data
-        .filter((admission) => admission.status !== "Inactive" && admission.className && assignments.some((entry) => entry.className === admission.className && (!admission.academicYear || entry.year === admission.academicYear)))
+        .filter((admission) => admission.status !== "Inactive" && admission.className && normalizeAcademicYear(admission.academicYear) === normalizedYear && assignments.some((entry) => entry.className === admission.className))
         .map((admission) => {
-          const assignment = assignments.find((entry) => entry.className === admission.className && (entry.year === admission.academicYear || !admission.academicYear))
+          const assignment = assignments.find((entry) => entry.className === admission.className)
           const year = assignment?.year ?? selectedYear
-          const heads = feeResponse.data.filter((fee) => fee.className === admission.className && fee.year === year)
+          const heads = sessionFees.filter((fee) => fee.className === admission.className && normalizeAcademicYear(fee.year) === normalizeAcademicYear(year))
           const fees = heads.map((fee) => {
             const paid = payments.filter((payment) => payment.studentId === String(admission.id) && payment.feeHeadId === fee.id).reduce((sum, payment) => sum + Number(payment.paidAmount), 0)
             return { id: fee.id, name: fee.name, amount: Number(fee.amount), paid, selected: false }
@@ -204,7 +217,6 @@ export default function FeeCollection() {
           return { id: admission.id, name: admission.fullName, adm: admission.admissionNo, className: `${admission.className}${admission.section ? `-${admission.section}` : ""}`, father: admission.fatherName ?? "", phone: admission.mobile ?? "", fees }
         })
         .filter((student) => student.fees.length > 0)
-      setAcademicYear(selectedYear)
       setStudents(realStudents)
       setTransactions(payments.map((payment) => ({ receipt: payment.receiptNumber, studentId: Number(payment.studentId), heads: payment.feeHeadName, amount: Number(payment.paidAmount), date: payment.paymentDate.slice(0, 10), mode: payment.paymentMode, reference: payment.transactionId ?? "", remarks: payment.notes ?? "" })))
       setActiveId((current) => current ?? realStudents[0]?.id ?? null)
@@ -585,7 +597,7 @@ export default function FeeCollection() {
     <div className="fee-collection-screen min-h-screen dashboard-bg pb-16">
       <Header
         title="Fee Collection"
-        subtitle="Search students, collect payments, and generate receipts"
+        subtitle={`Search students, collect payments, and generate receipts · Academic session ${academicYear || "loading"}`}
       />
       <main className="mx-auto w-full min-w-0 max-w-none space-y-4 p-4 sm:space-y-5 sm:p-6 xl:p-8">
         <section className="fee-collection-hero relative overflow-hidden rounded-3xl bg-[linear-gradient(135deg,var(--app-sidebar-start),var(--app-accent-dark)_58%,var(--app-accent))] p-5 text-white shadow-xl shadow-slate-900/10 sm:p-7">

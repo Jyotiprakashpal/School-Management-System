@@ -30,13 +30,8 @@ type SchoolClass = {
   active: boolean
 }
 
-const createAdmissionNo = () => {
-  const year = String(new Date().getFullYear()).slice(-2)
-  return `ADM-${year}-${String(Date.now()).slice(-6)}`
-}
-
 const createInitialForm = (academicYear = ""): FormState => ({
-  admissionNo: createAdmissionNo(),
+  admissionNo: "",
   academicYear,
   status: "Active",
   nationality: "Indian",
@@ -384,9 +379,10 @@ export default function NewAdmission() {
     if (
       !form.fullName?.trim() ||
       !form.className?.trim() ||
-      !form.mobile?.trim()
+      !form.mobile?.trim() ||
+      !form.formNumber?.trim()
     ) {
-      showToast("Full Name, Class, and Mobile Number are required.", {
+      showToast("Admission Form No., Full Name, Class, and Mobile Number are required.", {
         title: "Complete required fields",
         tone: "error",
       })
@@ -423,8 +419,8 @@ export default function NewAdmission() {
     setSavingMode(mode)
     try {
       const user = getAuthUser()
-      await post(`${API_BASE}${API_ENDPOINTS.ADMISSIONS}`, {
-        admissionNo: form.admissionNo.trim(),
+      const createdAdmission = await post<{ admissionNo: string }>(`${API_BASE}${API_ENDPOINTS.ADMISSIONS}`, {
+        admissionNo: form.admissionNo.trim() || undefined,
         formNumber: form.formNumber?.trim() || undefined,
         fullName: form.fullName.trim(),
         fatherName: form.fatherName?.trim() || undefined,
@@ -455,7 +451,7 @@ export default function NewAdmission() {
         createdBy: user?.name || user?.username || undefined,
       })
       showToast(
-        `${form.fullName}'s admission has been registered${
+        `${form.fullName}'s admission (${createdAdmission.admissionNo}) has been registered${
           mode === "print" ? " and the print form is ready" : ""
         }.`,
         { title: "Admission saved successfully" },
@@ -504,7 +500,7 @@ export default function NewAdmission() {
                   {form.fullName?.trim() || "New student"}
                 </div>
                 <div className="mt-0.5 truncate text-xs text-white/75">
-                  {form.admissionNo || "Admission number pending"} ·{" "}
+                  {form.formNumber || "Admission Form No. Pending "} ·{" "}
                   {form.className
                     ? `${form.className}${
                         form.section ? `-${form.section}` : ""
@@ -555,12 +551,7 @@ export default function NewAdmission() {
           </div>
           <div className="grid gap-4 p-4 sm:grid-cols-2 sm:p-5 xl:grid-cols-3">
             <Input
-              label="Admission No. *"
-              value={form.admissionNo}
-              onChange={(event) => update("admissionNo", event.target.value)}
-            />
-            <Input
-              label="Admission Form No."
+              label="Admission Form No. *"
               value={form.formNumber ?? ""}
               onChange={(event) => update("formNumber", event.target.value)}
               placeholder="e.g. FORM-26-1001"

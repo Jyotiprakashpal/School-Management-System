@@ -88,12 +88,6 @@ export const admissionEnquiryRepository = {
     await sql`ALTER TABLE admission_enquiries ADD COLUMN IF NOT EXISTS "academicYear" VARCHAR(20)`;
     await sql`
       UPDATE admission_enquiries e
-      SET "academicYear" = s.name
-      FROM academic_sessions s
-      WHERE s.current = TRUE AND e."academicYear" IS NULL
-    `;
-    await sql`
-      UPDATE admission_enquiries e
       SET "createdBy" = u.name
       FROM users u
       WHERE e."createdBy" IS NOT NULL

@@ -9,6 +9,7 @@ import {
 } from '../models/Admission.js';
 import { notificationRepository } from '../models/Notification.js';
 import { userRepository } from '../models/User.js';
+import { sessionRepository } from '../models/Session.js';
 
 const getIO = (req: Request): SocketIOServer => req.app.get('io');
 
@@ -54,7 +55,7 @@ interface PaginatedAdmissions {
 }
 
 const validateAdmissionBody = (body: Partial<CreateAdmissionDto>): string | null => {
-  if (typeof body.admissionNo !== 'string' || !body.admissionNo.trim()) return 'Admission number is required';
+  if (typeof body.formNumber !== 'string' || !body.formNumber.trim()) return 'Admission form number is required';
   if (typeof body.fullName !== 'string' || !body.fullName.trim()) return 'Full name is required';
   if (body.mobile !== undefined && body.mobile.trim() && !/^[6-9]\d{9}$/.test(body.mobile.trim())) {
     return 'Enter a valid 10-digit Indian mobile number';
@@ -71,8 +72,9 @@ export const getAllAdmissions = async (req: Request<{}, {}, {}, AdmissionQuery>,
     const section = req.query.section as string;
     const status = req.query.status as string;
     const category = req.query.category as string;
+    const academicYear = req.query.academicYear as string;
 
-    const { data, total } = await admissionRepository.findMany({ page, limit, search, className, section, status, category });
+    const { data, total } = await admissionRepository.findMany({ page, limit, search, className, section, status, category, academicYear });
 
     res.json({
       data,
@@ -130,12 +132,18 @@ export const createAdmission = async (req: Request<{}, Admission | { error: stri
       return res.status(400).json({ error: validationError });
     }
 
-    const existingAdmission = await admissionRepository.findByAdmissionNo(req.body.admissionNo);
+    const selectedAcademicYear = req.body.academicYear || (await sessionRepository.findCurrent())?.name || null;
+    if (!selectedAcademicYear) {
+      return res.status(400).json({ error: 'Academic session is required before creating an admission' });
+    }
+    const generatedAdmissionNo = await admissionRepository.generateAdmissionNo(selectedAcademicYear);
+
+    const existingAdmission = await admissionRepository.findByAdmissionNo(generatedAdmissionNo);
     if (existingAdmission) {
       return res.status(409).json({ error: 'Admission with this admission number already exists' });
     }
     if (req.body.mobile?.trim()) {
-      const existingMobile = await admissionRepository.findByMobile(req.body.mobile.trim());
+      const existingMobile = await admissionRepository.findByMobile(req.body.mobile.trim(), undefined, selectedAcademicYear);
       if (existingMobile) {
         return res.status(409).json({ error: 'A student with this mobile number already exists' });
       }
@@ -143,7 +151,9 @@ export const createAdmission = async (req: Request<{}, Admission | { error: stri
     if (req.body.fatherName?.trim()) {
       const existingIdentity = await admissionRepository.findByStudentAndFather(
         req.body.fullName.trim(),
-        req.body.fatherName.trim()
+        req.body.fatherName.trim(),
+        undefined,
+        selectedAcademicYear
       );
       if (existingIdentity) {
         return res.status(409).json({ error: 'A student with this name and father name already exists' });
@@ -152,6 +162,8 @@ export const createAdmission = async (req: Request<{}, Admission | { error: stri
 
     const admission = await admissionRepository.create({
       ...req.body,
+      admissionNo: generatedAdmissionNo,
+      academicYear: selectedAcademicYear || undefined,
       createdBy: await getActorName(req),
     });
 
@@ -184,12 +196,18 @@ export const updateAdmission = async (req: Request<{ id: string }, Admission | {
       return res.status(400).json({ error: 'Invalid admission ID' });
     }
 
+    const current = await admissionRepository.findById(id);
+    if (!current) {
+      return res.status(404).json({ error: 'Admission not found' });
+    }
+    const selectedAcademicYear = req.body.academicYear || current.academicYear || (await sessionRepository.findCurrent())?.name || null;
+
     if (req.body.mobile !== undefined) {
       if (req.body.mobile.trim() && !/^[6-9]\d{9}$/.test(req.body.mobile.trim())) {
         return res.status(400).json({ error: 'Enter a valid 10-digit Indian mobile number' });
       }
       if (req.body.mobile.trim()) {
-        const existingMobile = await admissionRepository.findByMobile(req.body.mobile.trim(), id);
+        const existingMobile = await admissionRepository.findByMobile(req.body.mobile.trim(), id, selectedAcademicYear);
         if (existingMobile) {
           return res.status(409).json({ error: 'A student with this mobile number already exists' });
         }
@@ -208,20 +226,16 @@ export const updateAdmission = async (req: Request<{ id: string }, Admission | {
       }
     }
 
-    const current = await admissionRepository.findById(id);
-    if (!current) {
-      return res.status(404).json({ error: 'Admission not found' });
-    }
     const fullName = req.body.fullName?.trim() || current.fullName;
     const fatherName = req.body.fatherName !== undefined ? req.body.fatherName?.trim() : current.fatherName;
     if (fatherName) {
-      const existingIdentity = await admissionRepository.findByStudentAndFather(fullName, fatherName, id);
+      const existingIdentity = await admissionRepository.findByStudentAndFather(fullName, fatherName, id, selectedAcademicYear);
       if (existingIdentity) {
         return res.status(409).json({ error: 'A student with this name and father name already exists' });
       }
     }
 
-    const admission = await admissionRepository.update(id, req.body);
+    const admission = await admissionRepository.update(id, { ...req.body, academicYear: selectedAcademicYear || undefined });
 
     if (!admission) {
       return res.status(404).json({ error: 'Admission not found' });

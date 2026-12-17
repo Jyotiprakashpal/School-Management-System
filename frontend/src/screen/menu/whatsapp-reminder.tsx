@@ -9,6 +9,14 @@ import {
 } from "../../components"
 import Header from "../../ui/header"
 import Popup from "../../ui/popup"
+import { API_BASE, API_ENDPOINTS } from "../../api/endpoints"
+import { get } from "../../api/methods"
+import {
+  onAcademicSessionChanged,
+  onAdmissionsChanged,
+  onFeeCollectionChanged,
+  onFeeStructureChanged,
+} from "../../api/socket"
 import { formatConfiguredDate } from "../../utils/date-format"
 import {
   classBase,
@@ -33,6 +41,8 @@ const templateLabels: { key: TemplateKey; label: string }[] = [
 ]
 const variables = ["{guardian}", "{student}", "{class}", "{amount}"]
 const maxLength = 500
+const normalizeAcademicYear = (value: string | null | undefined) =>
+  (value ?? "").trim().replace(/[–—−]/g, "-").replace(/\s+/g, "")
 
 type LogEntry = {
   id: number
@@ -143,28 +153,10 @@ const personalize = (text: string, student: Student, due: number) =>
     .replace(/\{amount\}/g, due.toLocaleString("en-IN"))
 
 export default function WhatsAppReminder() {
-  const [students] = useStudents()
-  const [selected, setSelected] = useState<Set<number>>(new Set([1, 2]))
-  const [lastSent, setLastSent] = useState<Record<number, string>>({
-    4: "07 Oct 2026",
-    6: "05 Oct 2026",
-  })
-  const [log, setLog] = useState<LogEntry[]>([
-    {
-      id: 2,
-      count: 3,
-      amount: 2100,
-      template: "Friendly",
-      time: "Yesterday, 05:30 PM",
-    },
-    {
-      id: 1,
-      count: 2,
-      amount: 1350,
-      template: "Urgent",
-      time: "05 Oct, 11:15 AM",
-    },
-  ])
+  const [students, setStudents] = useStudents()
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [lastSent, setLastSent] = useState<Record<number, string>>({})
+  const [log, setLog] = useState<LogEntry[]>([])
   const [classFilter, setClassFilter] = useState("")
   const [minimumDue, setMinimumDue] = useState("0")
   const [search, setSearch] = useState("")
@@ -172,17 +164,105 @@ export default function WhatsAppReminder() {
   const [message, setMessage] = useState(templates.friendly)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [sending, setSending] = useState(false)
-  const [sentCount, setSentCount] = useState(12)
+  const [sentCount, setSentCount] = useState(0)
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize, setPageSize] = useState(5)
   const [loading, setLoading] = useState(true)
+  const [academicYear, setAcademicYear] = useState("")
+  const [availableClasses, setAvailableClasses] = useState<string[]>([])
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [manualOpen, setManualOpen] = useState(false)
+  const [manualRecipient, setManualRecipient] = useState("")
+  const [manualMessage, setManualMessage] = useState("")
   const textRef = useRef<HTMLTextAreaElement>(null)
   const { showToast } = useToast()
 
   useEffect(() => {
-    const hydrateRecipients = window.setTimeout(() => setLoading(false), 750)
-    return () => window.clearTimeout(hydrateRecipients)
-  }, [])
+    let active = true
+    type Admission = {
+      id: number
+      admissionNo: string
+      fullName: string
+      fatherName: string | null
+      className: string | null
+      section: string | null
+      mobile: string | null
+      academicYear: string | null
+      status: string | null
+    }
+    type Fee = { id: number; className: string; name: string; amount: number | string; year: string }
+    type Assignment = { className: string; year: string }
+    type Payment = { studentId: string; feeHeadId: number; paidAmount: number | string; academicYear: string }
+    type SchoolClass = { name: string; active?: boolean }
+
+    void Promise.all([
+      get<{ name: string }>(`${API_BASE}${API_ENDPOINTS.SESSIONS}/current`, { cache: "no-store" }),
+      get<{ data: Admission[] }>(`${API_BASE}${API_ENDPOINTS.ADMISSIONS}?page=1&limit=100`, { cache: "no-store" }),
+      get<{ data: Fee[] }>(`${API_BASE}${API_ENDPOINTS.FEES}?page=1&limit=100`, { cache: "no-store" }),
+      get<{ data: Assignment[] }>(`${API_BASE}${API_ENDPOINTS.FEES}/assignments?page=1&limit=100`, { cache: "no-store" }),
+      get<{ data: Payment[] }>(`${API_BASE}${API_ENDPOINTS.FEE_COLLECTIONS}?page=1&limit=100`, { cache: "no-store" }),
+      get<SchoolClass[]>(`${API_BASE}${API_ENDPOINTS.CLASSES}`, { cache: "no-store" }),
+    ])
+      .then(([session, admissionResponse, feeResponse, assignmentResponse, paymentResponse, classResponse]) => {
+        if (!active) return
+        const selectedYear = session.name
+        const normalizedYear = normalizeAcademicYear(selectedYear)
+        const fees = feeResponse.data.filter((fee) => normalizeAcademicYear(fee.year) === normalizedYear)
+        const assignments = assignmentResponse.data.filter((assignment) => normalizeAcademicYear(assignment.year) === normalizedYear)
+        const payments = paymentResponse.data.filter((payment) => normalizeAcademicYear(payment.academicYear) === normalizedYear)
+        const realStudents = admissionResponse.data
+          .filter((admission) => admission.status !== "Inactive" && admission.className && normalizeAcademicYear(admission.academicYear) === normalizedYear && assignments.some((assignment) => assignment.className === admission.className))
+          .map((admission) => ({
+            id: admission.id,
+            name: admission.fullName,
+            adm: admission.admissionNo,
+            className: `${admission.className}${admission.section ? `-${admission.section}` : ""}`,
+            father: admission.fatherName ?? "Guardian",
+            phone: admission.mobile ?? "",
+            fees: fees.filter((fee) => fee.className === admission.className).map((fee) => ({
+              id: fee.id,
+              name: fee.name,
+              amount: Number(fee.amount),
+              paid: payments.filter((payment) => payment.studentId === String(admission.id) && payment.feeHeadId === fee.id).reduce((sum, payment) => sum + Number(payment.paidAmount), 0),
+              selected: false,
+            })),
+          }))
+          .filter((student) => student.fees.some((fee) => fee.amount > fee.paid))
+        setAcademicYear(selectedYear)
+        setAvailableClasses(
+          classResponse
+            .filter((item) => item.active !== false && item.name.trim())
+            .map((item) => item.name.trim()),
+        )
+        setStudents(realStudents)
+        setSelected(new Set())
+        setLoading(false)
+      })
+      .catch((error) => {
+        if (active) {
+          setLoading(false)
+          showToast(error instanceof Error ? error.message : "Unable to load WhatsApp recipients.", { title: "WhatsApp data unavailable", tone: "error" })
+        }
+      })
+
+    const refresh = () => setRefreshKey((value) => value + 1)
+    const unsubscribeSession = onAcademicSessionChanged((session) => {
+      if (!session.current) return
+      setAcademicYear(session.name)
+      setLoading(true)
+      refresh()
+    })
+    const unsubscribeAdmissions = onAdmissionsChanged(refresh)
+    const unsubscribeFees = onFeeStructureChanged(refresh)
+    const unsubscribePayments = onFeeCollectionChanged(refresh)
+    return () => {
+      active = false
+      unsubscribeSession()
+      unsubscribeAdmissions()
+      unsubscribeFees()
+      unsubscribePayments()
+    }
+  }, [refreshKey, setStudents, showToast])
 
   const debtors = useMemo(
     () =>
@@ -194,9 +274,12 @@ export default function WhatsAppReminder() {
   const classOptions = useMemo(
     () =>
       Array.from(
-        new Set(debtors.map((entry) => classBase(entry.student.className))),
+        new Set([
+          ...availableClasses.map((value) => classBase(value)),
+          ...students.map((student) => classBase(student.className)),
+        ]),
       ).map((value) => ({ label: value, value })),
-    [debtors],
+    [availableClasses, students],
   )
 
   const visible = debtors
@@ -284,6 +367,34 @@ export default function WhatsAppReminder() {
     })
   }
 
+  const openManualMessage = () => {
+    const phone = manualRecipient.replace(/\D/g, "")
+    if (!/^[6-9]\d{9}$/.test(phone)) {
+      showToast("Enter a valid 10-digit Indian mobile number.", {
+        title: "Invalid recipient",
+        tone: "error",
+      })
+      return
+    }
+    if (!manualMessage.trim()) {
+      showToast("Write a message before opening WhatsApp.", {
+        title: "Message is empty",
+        tone: "error",
+      })
+      return
+    }
+    window.open(
+      `https://wa.me/91${phone}?text=${encodeURIComponent(manualMessage.trim())}`,
+      "_blank",
+      "noopener,noreferrer",
+    )
+    setManualOpen(false)
+    showToast("WhatsApp chat opened with your message.", {
+      title: "Manual message ready",
+      tone: "info",
+    })
+  }
+
   const askSend = () => {
     if (!message.trim()) {
       showToast("Write a message before sending reminders.", {
@@ -361,10 +472,10 @@ export default function WhatsAppReminder() {
     },
     {
       label: "Delivery Rate",
-      value: "96.4%",
+      value: "—",
       tone: "violet",
       icon: "check" as IconType,
-      copy: "Successfully delivered",
+      copy: "Live delivery status",
     },
   ]
 
@@ -374,7 +485,7 @@ export default function WhatsAppReminder() {
     <div className="whatsapp-reminder-page min-h-screen w-full min-w-0 max-w-full overflow-x-hidden dashboard-bg pb-16">
       <Header
         title="WhatsApp Fee Reminder"
-        subtitle="Notify guardians about pending fees with personalized messages"
+        subtitle={`Notify guardians about pending fees with personalized messages · Academic session ${academicYear || "loading"}`}
       />
       <main className="mx-auto w-full min-w-0 w-full min-w-0 max-w-none space-y-4 p-4 sm:space-y-5 sm:p-6 xl:p-8">
         <section className="whatsapp-reminder-hero relative overflow-hidden rounded-3xl bg-[linear-gradient(135deg,#043c32,#087f5b_55%,#25d366)] p-5 text-white shadow-xl shadow-emerald-950/15 sm:p-7">
@@ -642,6 +753,16 @@ export default function WhatsAppReminder() {
                 icon="message"
                 title="Message Composer"
                 subtitle="Personalize the guardian reminder"
+                action={
+                  <Button
+                    variant="outline"
+                    className="shrink-0 px-3 text-emerald-700"
+                    onClick={() => setManualOpen(true)}
+                    icon={<Icon type="message" className="size-4" />}
+                  >
+                    Manual message
+                  </Button>
+                }
               />
               <div className="space-y-4 p-4 sm:p-5">
                 <div>
@@ -757,11 +878,66 @@ export default function WhatsAppReminder() {
                     </span>
                   </li>
                 ))}
+                {!log.length && (
+                  <li className="px-4 py-6 text-center text-xs text-slate-400 sm:px-5">
+                    No reminder activity for this session yet.
+                  </li>
+                )}
               </ul>
             </section>
           </div>
         </div>
       </main>
+
+      <Popup
+        open={manualOpen}
+        onClose={() => setManualOpen(false)}
+        title="Send Manual WhatsApp Message"
+        description="Enter any Indian mobile number and compose a direct message."
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setManualOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="success"
+              onClick={openManualMessage}
+              icon={<Icon type="send" className="size-4" />}
+            >
+              Open WhatsApp
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Input
+            label="Recipient mobile number"
+            value={manualRecipient}
+            onChange={(event) =>
+              setManualRecipient(event.target.value.replace(/\D/g, "").slice(0, 10))
+            }
+            inputMode="numeric"
+            maxLength={10}
+            placeholder="10-digit Indian mobile number"
+          />
+          <div>
+            <label htmlFor="manual-whatsapp-message" className="form-label">
+              Message
+            </label>
+            <textarea
+              id="manual-whatsapp-message"
+              value={manualMessage}
+              maxLength={maxLength}
+              onChange={(event) => setManualMessage(event.target.value)}
+              placeholder="Write your WhatsApp message..."
+              className="form-input h-36 resize-none py-3 leading-5"
+            />
+            <div className="mt-1 text-right text-xs text-slate-400">
+              {manualMessage.length}/{maxLength}
+            </div>
+          </div>
+        </div>
+      </Popup>
 
       <Popup
         open={confirmOpen}

@@ -12,6 +12,7 @@ import { API_BASE, API_ENDPOINTS } from "../../api/endpoints"
 import { getAuthUser } from "../../auth/session"
 import Header from "../../ui/header"
 import Popup from "../../ui/popup"
+import { onAcademicSessionChanged } from "../../api/socket"
 
 type ArchivedStudent = {
   id?: number
@@ -202,13 +203,27 @@ export default function PassedOutArchive() {
   const [saving, setSaving] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [academicYear, setAcademicYear] = useState("")
+  const [refreshKey, setRefreshKey] = useState(0)
   const { showToast } = useToast()
+
+  useEffect(() => onAcademicSessionChanged((session) => {
+    if (!session.current) return
+    setAcademicYear(session.name)
+    setYear("")
+    setCurrentPage(1)
+    setRefreshKey((value) => value + 1)
+  }), [])
 
   useEffect(() => {
     let mounted = true
+    setLoading(true)
     const loadArchive = async () => {
       try {
-        const response = await get<{ data: ArchivedStudent[] }>(`${API_BASE}${API_ENDPOINTS.ARCHIVED_STUDENTS}?limit=1000`, { cache: "no-store" })
+        const session = await get<{ name: string }>(`${API_BASE}${API_ENDPOINTS.SESSIONS}/current`, { cache: "no-store" })
+        if (!mounted) return
+        setAcademicYear(session.name)
+        const response = await get<{ data: ArchivedStudent[] }>(`${API_BASE}${API_ENDPOINTS.ARCHIVED_STUDENTS}?limit=1000&passingYear=${encodeURIComponent(session.name)}`, { cache: "no-store" })
         if (mounted) setStudents(response.data ?? [])
       } catch (error) {
         console.error("Failed to load archived students", error)
@@ -219,7 +234,7 @@ export default function PassedOutArchive() {
     }
     void loadArchive()
     return () => { mounted = false }
-  }, [showToast])
+  }, [showToast, refreshKey])
 
   const filteredStudents = useMemo(
     () =>
@@ -465,7 +480,7 @@ export default function PassedOutArchive() {
     <div className="passed-out-archive-screen min-h-screen dashboard-bg pb-16">
       <Header
         title="Passed Out Archive"
-        subtitle="Former students, passing records, and transfer certificates"
+        subtitle={`Former students, passing records, and transfer certificates · Academic session ${academicYear || "loading"}`}
       />
       <main className="mx-auto w-full min-w-0 max-w-none space-y-5 p-4 sm:p-6 xl:p-8">
         <section className="passed-out-archive-hero relative overflow-hidden rounded-3xl bg-[linear-gradient(135deg,var(--app-sidebar-start),var(--app-accent-dark)_58%,var(--app-accent))] p-5 text-white shadow-xl shadow-slate-900/10 sm:p-7">

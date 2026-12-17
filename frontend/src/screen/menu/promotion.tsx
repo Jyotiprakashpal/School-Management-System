@@ -13,6 +13,7 @@ import { getAuthUser } from "../../auth/session"
 import Header from "../../ui/header"
 import Popup from "../../ui/popup"
 import { formatConfiguredDateTime } from "../../utils/date-format"
+import { onAcademicSessionChanged } from "../../api/socket"
 
 type Result = "Passed" | "Review" | "Failed"
 
@@ -341,11 +342,14 @@ const resultClass: Record<Result, string> = {
 export default function Promotion() {
   const [roster, setRoster] = useState<RosterStudent[]>([])
   const [availableClasses, setAvailableClasses] = useState<string[]>([])
+  const [classSections, setClassSections] = useState<Record<string, string[]>>({})
   const [availableSections, setAvailableSections] = useState<string[]>([])
   const [currentClass, setCurrentClass] = useState("")
   const [section, setSection] = useState("")
   const [targetClass, setTargetClass] = useState("")
+  const [currentAcademicYear, setCurrentAcademicYear] = useState("")
   const [academicYear, setAcademicYear] = useState("")
+  const [academicSessions, setAcademicSessions] = useState<string[]>([])
   const [loaded, setLoaded] = useState({ className: "", section: "" })
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [targets, setTargets] = useState<Record<string, string>>({})
@@ -358,32 +362,59 @@ export default function Promotion() {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [promoting, setPromoting] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [refreshKey, setRefreshKey] = useState(0)
   const { showToast } = useToast()
+
+  useEffect(() => onAcademicSessionChanged((session) => {
+    if (!session.current) return
+    setCurrentAcademicYear(session.name)
+    setAcademicYear(session.name)
+    setLoaded({ className: "", section: "" })
+    setSelected(new Set())
+    setCurrentPage(1)
+    setRefreshKey((value) => value + 1)
+  }), [])
 
   useEffect(() => {
     let mounted = true
+    setLoading(true)
     const load = async () => {
       try {
+        const [session, sessions] = await Promise.all([
+          get<{ name: string; endDate?: string }>(`${API_BASE}${API_ENDPOINTS.SESSIONS}/current`, { cache: "no-store" }),
+          get<Array<{ name: string; startDate?: string }>>(`${API_BASE}${API_ENDPOINTS.SESSIONS}/simple`, { cache: "no-store" }),
+        ])
+        if (!mounted) return
+        const academicSession = session.name
+        setCurrentAcademicYear(academicSession)
+        const sessionNames = [...new Set(sessions.map((item) => item.name).filter(Boolean))]
+        setAcademicSessions(sessionNames)
+        setAcademicYear(academicSession)
+        const sessionQuery = `academicYear=${encodeURIComponent(academicSession)}`
         const [studentsResponse, historyResponse] = await Promise.all([
-          get<{ data: Array<{ admissionNo: string; fullName: string; className: string; section: string; status?: string }> }>(`${API_BASE}${API_ENDPOINTS.ADMISSIONS}?limit=1000`, { cache: "no-store" }),
-          get<{ data: HistoryEntry[] }>(`${API_BASE}${API_ENDPOINTS.PROMOTIONS}?limit=100`, { cache: "no-store" }),
+          get<{ data: Array<{ admissionNo: string; fullName: string; className: string; section: string; status?: string }> }>(`${API_BASE}${API_ENDPOINTS.ADMISSIONS}?limit=1000&${sessionQuery}`, { cache: "no-store" }),
+          get<{ data: HistoryEntry[] }>(`${API_BASE}${API_ENDPOINTS.PROMOTIONS}?limit=100&${sessionQuery}`, { cache: "no-store" }),
         ])
         if (!mounted) return
         const students = studentsResponse.data ?? []
         const nextRoster = students
           .filter((student) => student.admissionNo && student.fullName && student.className?.trim())
           .map((student) => ({ admissionNo: student.admissionNo, name: student.fullName, className: student.className.trim(), section: student.section?.trim() || "A", result: "Passed" as Result }))
-        const classResponse = await get<Array<{ name: string; active?: boolean }>>(`${API_BASE}${API_ENDPOINTS.CLASSES}`, { cache: "no-store" })
+        const classResponse = await get<Array<{ name: string; sections?: string[]; active?: boolean }>>(`${API_BASE}${API_ENDPOINTS.CLASSES}`, { cache: "no-store" })
         const nextClasses = classResponse.filter((item) => item.active !== false && item.name?.trim()).map((item) => item.name.trim())
+        const nextClassSections = Object.fromEntries(
+          classResponse
+            .filter((item) => item.active !== false && item.name?.trim())
+            .map((item) => [item.name.trim(), (item.sections ?? []).map((value) => value.trim()).filter(Boolean)]),
+        )
         const enrolledClass = nextRoster[0]?.className ?? nextClasses[0] ?? ""
         setRoster(nextRoster)
         setAvailableClasses(nextClasses)
+        setClassSections(nextClassSections)
         setCurrentClass(enrolledClass)
-        setSection(nextRoster.find((student) => student.className === enrolledClass)?.section ?? "")
+        setSection(nextClassSections[enrolledClass]?.[0] ?? nextRoster.find((student) => student.className === enrolledClass)?.section ?? "")
         setTargetClass(nextClass(enrolledClass, nextClasses))
         setHistory((historyResponse.data ?? []).map((entry) => ({ ...entry, time: entry.time ?? (entry.createdAt ? formatConfiguredDateTime(entry.createdAt) : "") })))
-        const year = new Date().getFullYear()
-        setAcademicYear(`${year}-${String(year + 1).slice(-2)}`)
       } catch (error) {
         console.error("Failed to load promotion data", error)
         showToast("Promotion data could not be loaded.", { title: "Load failed", tone: "error" })
@@ -393,13 +424,16 @@ export default function Promotion() {
     }
     void load()
     return () => { mounted = false }
-  }, [showToast])
+  }, [showToast, refreshKey])
 
   useEffect(() => {
-    const sections = [...new Set(roster.filter((student) => student.className === currentClass).map((student) => student.section))]
+    const rosterSections = roster
+      .filter((student) => student.className === currentClass)
+      .map((student) => student.section)
+    const sections = [...new Set([...(classSections[currentClass] ?? []), ...rosterSections])]
     setAvailableSections(sections)
     if (sections.length && !sections.includes(section)) setSection(sections[0])
-  }, [currentClass, roster, section])
+  }, [classSections, currentClass, roster, section])
 
   const eligible = useMemo(
     () =>
@@ -437,12 +471,12 @@ export default function Promotion() {
     (sum, entry) => sum + entry.moves.length,
     0,
   )
-  const yearValid = /^\d{4}[–-]\d{2}$/.test(academicYear.trim())
+  const yearValid = /^\d{4}[-\u2013\u2014]\d{2}$/.test(academicYear.trim())
 
   const stats = [
     {
       label: "Current Session",
-      value: "2026–27",
+      value: academicYear || "—",
       tone: "teal",
       copy: `Moving to ${academicYear}`,
       icon: "history" as IconName,
@@ -633,7 +667,7 @@ export default function Promotion() {
     <div className="promotion-screen min-h-screen dashboard-bg pb-16">
       <Header
         title="Student Promotion"
-        subtitle="Move eligible students into the next class and academic session"
+        subtitle={`Move eligible students from ${currentAcademicYear || "loading"} into the next academic session`}
       />
       <main className="mx-auto w-full min-w-0 max-w-none space-y-4 p-3 sm:space-y-5 sm:p-6 xl:p-8">
       <section className="promotion-hero relative overflow-hidden rounded-3xl bg-[linear-gradient(135deg,var(--app-sidebar-start),var(--app-accent-dark)_58%,var(--app-accent))] p-5 text-white shadow-xl shadow-slate-900/10 sm:p-7">
@@ -750,7 +784,7 @@ export default function Promotion() {
               </div>
             </div>
             <span className="status-info shrink-0">
-              Next session: {academicYear || "—"}
+                Academic session: {academicYear || "—"}
             </span>
           </div>
           <div className="grid grid-cols-2 gap-3 p-4 max-sm:[&>:nth-child(1)]:col-span-2 max-sm:[&>:nth-child(4)]:col-span-2 max-sm:[&>:nth-child(5)]:col-span-2 sm:grid-cols-3 sm:gap-4 sm:items-end sm:p-5 sm:[&>:nth-child(4)]:col-span-2 xl:grid-cols-[1fr_1fr_1fr_1fr_auto] xl:[&>:nth-child(4)]:col-span-1">
@@ -778,11 +812,12 @@ export default function Promotion() {
               placeholder="Select class"
               options={availableClasses.map((value) => ({ label: value, value }))}
             />
-            <Input
+            <Dropdown
               label="Academic Year"
               value={academicYear}
               onChange={(event) => setAcademicYear(event.target.value)}
-              placeholder="2027–28"
+              placeholder="Select academic year"
+              options={academicSessions.map((value) => ({ label: value, value }))}
             />
             <Button
               onClick={loadStudents}

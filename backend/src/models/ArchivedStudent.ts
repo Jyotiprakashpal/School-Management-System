@@ -63,6 +63,12 @@ const selectArchivedStudentColumns = sql`
   id, "admissionNo", name, "fatherName", "className", "passingYear", "tcNumber", phone, reason, "createdBy", "createdAt", "updatedAt"
 `;
 
+// Academic sessions may have been saved with a hyphen, en dash, or em dash.
+// Compare a canonical form so the active session still matches older archive rows.
+const normalizedPassingYearSql = (value: ReturnType<typeof sql>) => sql`
+  REPLACE(REPLACE(REPLACE(${value}, chr(8211), '-'), chr(8212), '-'), ' ', '')
+`;
+
 export const archivedStudentRepository = {
   async initializeTable(): Promise<void> {
     await sql`
@@ -111,7 +117,7 @@ export const archivedStudentRepository = {
       SELECT ${selectArchivedStudentColumns}
       FROM archived_students
       WHERE (${search}::text IS NULL OR name ILIKE ${search} OR "admissionNo" ILIKE ${search} OR "tcNumber" ILIKE ${search} OR "fatherName" ILIKE ${search})
-        AND (${passingYear}::text IS NULL OR "passingYear" = ${passingYear})
+        AND (${passingYear}::text IS NULL OR ${normalizedPassingYearSql(sql`"passingYear"`)} = ${normalizedPassingYearSql(sql`${passingYear}::text`)})
         AND (${className}::text IS NULL OR "className" ILIKE ${className} || '%')
         AND (${reason}::text IS NULL OR reason ILIKE ${reason})
       ORDER BY "createdAt" DESC
@@ -122,7 +128,7 @@ export const archivedStudentRepository = {
       SELECT COUNT(*)::text AS count
       FROM archived_students
       WHERE (${search}::text IS NULL OR name ILIKE ${search} OR "admissionNo" ILIKE ${search} OR "tcNumber" ILIKE ${search} OR "fatherName" ILIKE ${search})
-        AND (${passingYear}::text IS NULL OR "passingYear" = ${passingYear})
+        AND (${passingYear}::text IS NULL OR ${normalizedPassingYearSql(sql`"passingYear"`)} = ${normalizedPassingYearSql(sql`${passingYear}::text`)})
         AND (${className}::text IS NULL OR "className" ILIKE ${className} || '%')
         AND (${reason}::text IS NULL OR reason ILIKE ${reason})
     `;

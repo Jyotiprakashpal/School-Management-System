@@ -13,7 +13,7 @@ import Footer from "../ui/footer";
 import Header from "../ui/header";
 import Sidebar from "../ui/sidebar";
 import { ThemeProvider } from "../ui/theme";
-import { getConfiguredDateFormat, setConfiguredDateFormat, subscribeToDateFormat } from "../utils/date-format";
+import { getConfiguredDateFormat, setConfiguredDateFormat, subscribeToDateFormat, type ConfiguredDateFormat } from "../utils/date-format";
 
 type IconName =
   | "admission" | "alert" | "arrow" | "attendance" | "book" | "calendar"
@@ -447,10 +447,15 @@ function AppContent() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [passwordChangeOpen, setPasswordChangeOpen] = useState(false);
   const [signOutOpen, setSignOutOpen] = useState(false);
-  const [dateFormat, setDateFormatState] = useState(getConfiguredDateFormat);
+  const [dateFormat, setDateFormatState] = useState<ConfiguredDateFormat>(getConfiguredDateFormat);
   const { showToast } = useToast();
 
-  useEffect(() => subscribeToDateFormat(setDateFormatState), []);
+  useEffect(() => {
+    const unsubscribe = subscribeToDateFormat(setDateFormatState);
+    return () => {
+      unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     if (!authenticated || appLoading) return;

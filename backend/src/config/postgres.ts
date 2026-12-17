@@ -18,6 +18,7 @@ export const sql = postgres(connectionString, {
   idle_timeout: Number(process.env.DATABASE_IDLE_TIMEOUT || 20),
   max_lifetime: Number(process.env.DATABASE_MAX_LIFETIME || 300),
   connect_timeout: 15,
+  prepare: false,
   ssl: process.env.DATABASE_SSL === 'false' ? false : 'require',
   onnotice: () => {},
 });

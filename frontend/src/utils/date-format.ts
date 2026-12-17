@@ -2,7 +2,7 @@ export type ConfiguredDateFormat = "DD MMM YYYY" | "DD/MM/YYYY" | "MM/DD/YYYY";
 
 const availableFormats: ConfiguredDateFormat[] = ["DD MMM YYYY", "DD/MM/YYYY", "MM/DD/YYYY"];
 const defaultFormat: ConfiguredDateFormat = "DD MMM YYYY";
-let configuredDateFormat = defaultFormat;
+let configuredDateFormat: ConfiguredDateFormat = defaultFormat;
 const listeners = new Set<(format: ConfiguredDateFormat) => void>();
 
 export function getConfiguredDateFormat() {
