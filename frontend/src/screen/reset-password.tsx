@@ -28,8 +28,11 @@ export default function ResetPassword() {
     }
   };
 
-  return <main className="grid min-h-screen place-items-center bg-slate-950 px-4 py-8">
-    <section className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
+  return <main className="relative grid min-h-screen place-items-center overflow-hidden bg-slate-950 bg-cover bg-center px-4 py-8" style={{ backgroundImage: "url('/assets/school-campus.jpg')" }}>
+    <div className="absolute inset-0 bg-gradient-to-br from-slate-950/45 via-violet-950/30 to-slate-950/50" aria-hidden="true" />
+    <div className="absolute -left-24 top-10 size-72 rounded-full bg-violet-500/25 blur-3xl" aria-hidden="true" />
+    <div className="absolute -right-20 bottom-0 size-80 rounded-full bg-cyan-400/20 blur-3xl" aria-hidden="true" />
+    <section className="relative w-full max-w-md rounded-3xl border border-white/30 bg-white/95 p-6 shadow-2xl shadow-slate-950/40 backdrop-blur-xl sm:p-8">
       {success ? <>
         <div className="mb-5 grid size-12 place-items-center rounded-2xl bg-emerald-100 text-2xl text-emerald-600">✓</div>
         <h1 className="text-2xl font-extrabold text-slate-900">Password updated</h1>
