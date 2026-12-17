@@ -8,7 +8,7 @@ import {
   UserQuery
 } from '../models/User.js';
 import { notificationRepository } from '../models/Notification.js';
-import { sendPasswordResetEmail } from '../services/emailService.js';
+import { sendPasswordChangedNotification, sendPasswordResetEmail } from '../services/emailService.js';
 import { userSessionRepository } from '../models/UserSession.js';
 
 const getIO = (req: Request): SocketIOServer => req.app.get('io');
@@ -301,22 +301,30 @@ export const deleteUser = async (req: Request<{ id: string }>, res: Response<{ m
   }
 };
 
-export const resetPassword = async (req: Request<{}, User | { error: string }, { userId: number; newPassword: string }>, res: Response<User | { error: string }>) => {
+export const resetPassword = async (req: Request<{}, User | { error: string }, { userId?: number; token?: string; newPassword?: string }>, res: Response<User | { error: string }>) => {
   try {
-    const { userId, newPassword } = req.body;
-
-    if (!userId || !Number.isInteger(userId) || userId <= 0) {
-      return res.status(400).json({ error: 'Valid user ID is required' });
-    }
+    const { userId, token, newPassword } = req.body;
 
     if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 6) {
       return res.status(400).json({ error: 'Password must be at least 6 characters' });
     }
 
-    const user = await userRepository.update(userId, { password: newPassword });
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
+    if (token && newPassword.length < 8) {
+      return res.status(400).json({ error: 'Password must be at least 8 characters' });
     }
+
+    if (!token && (!userId || !Number.isInteger(userId) || userId <= 0)) {
+      return res.status(400).json({ error: 'Valid user ID or reset token is required' });
+    }
+
+    const user = token
+      ? await userRepository.resetPassword(token.trim(), newPassword)
+      : await userRepository.update(userId as number, { password: newPassword });
+    if (!user) {
+      return res.status(token ? 400 : 404).json({ error: token ? 'This reset link is invalid or has expired' : 'User not found' });
+    }
+
+    if (token && user.email) await sendPasswordChangedNotification(user.email, user.name);
 
     getIO(req).to('users').emit('user:updated', user);
 
@@ -523,7 +531,7 @@ export const forgotPassword = async (req: Request<{}, { message: string } | { er
       return res.json({ message: 'If the email exists, a password reset link has been sent' });
     }
 
-    await sendPasswordResetEmail(user.email, result.token, user.name);
+    await sendPasswordResetEmail(user.email, result.token, user.name, req.get('origin'));
 
     res.json({ message: 'If the email exists, a password reset link has been sent' });
   } catch (error) {
@@ -531,4 +539,5 @@ export const forgotPassword = async (req: Request<{}, { message: string } | { er
     res.status(500).json({ error: 'Failed to process forgot password request' });
   }
 };
+
 

@@ -10,8 +10,13 @@ const transporter = nodemailer.createTransport({
   },
 });
 
-export async function sendPasswordResetEmail(email: string, resetToken: string, userName: string): Promise<void> {
-  const resetLink = `${process.env.FRONTEND_URL}/reset-password?token=${encodeURIComponent(resetToken)}`;
+export async function sendPasswordResetEmail(email: string, resetToken: string, userName: string, requestOrigin?: string): Promise<void> {
+  const configuredFrontendUrl = process.env.FRONTEND_URL?.trim() || requestOrigin?.trim();
+  if (!configuredFrontendUrl) {
+    throw new Error('FRONTEND_URL is not configured');
+  }
+  const frontendUrl = configuredFrontendUrl.replace(/\/+$/, '');
+  const resetLink = `${frontendUrl}/#/reset-password?token=${encodeURIComponent(resetToken)}`;
   
   const mailOptions = {
     from: `"School Management System" <${process.env.SMTP_USER}>`,

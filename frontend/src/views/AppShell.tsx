@@ -8,6 +8,7 @@ import { useAppController } from "../controllers/useAppController";
 import Dashboard from "../screen/dashboard";
 import AdminSettings from "../screen/admin-settings";
 import Login from "../screen/login";
+import ResetPassword from "../screen/reset-password";
 import { menuScreens } from "../screen/menu";
 import Footer from "../ui/footer";
 import Header from "../ui/header";
@@ -516,5 +517,14 @@ function AppContent() {
 }
 
 export default function AppShell() {
-  return <ThemeProvider><ToastProvider><AppContent /></ToastProvider></ThemeProvider>;
+  const [hash, setHash] = useState(() => window.location.hash);
+
+  useEffect(() => {
+    const handleHashChange = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", handleHashChange);
+    return () => window.removeEventListener("hashchange", handleHashChange);
+  }, []);
+
+  const resetRoute = hash.startsWith("#/reset-password");
+  return <ThemeProvider><ToastProvider>{resetRoute ? <ResetPassword /> : <AppContent />}</ToastProvider></ThemeProvider>;
 }
